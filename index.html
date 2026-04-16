@@ -314,7 +314,7 @@ select option{background:#fff}
         const data = await window.fbLoad();
         if(data) callback(data);
       }catch(e){}
-    }, 8000);
+    }, 4000);
   };
 
   window.fbReady = true;
@@ -361,6 +361,12 @@ select option{background:#fff}
   </div>
   <div id="CT">
     <div id="s-dashboard">
+  <div id="debug-bar" style="background:#1e1e2e;color:#89b4fa;font-family:monospace;font-size:11px;padding:6px 14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px;">
+    <span>Version: 16/04 01:38</span>
+    <span id="db-status">⏳ Iniciando...</span>
+    <span id="db-count">Productos: —</span>
+    <button onclick="forceSyncNow()" style="background:#4ade80;color:#0a1a0d;border:none;border-radius:4px;padding:2px 8px;font-size:10px;cursor:pointer;font-family:monospace;">🔄 Forzar sync</button>
+  </div>
       <div class="sg">
         <div class="sc"><div class="sci" style="background:#eff6ff">💰</div><div class="scl">Ventas hoy</div><div class="scv" id="dV">$0</div><div class="scc" style="color:var(--gn)" id="dVc">0 transacciones</div></div>
         <div class="sc"><div class="sci" style="background:#fef2f2">💸</div><div class="scl">Gastos hoy</div><div class="scv" id="dG" style="color:var(--rd)">$0</div><div class="scc" style="color:var(--tx2)" id="dGc">0 registros</div></div>
@@ -838,25 +844,29 @@ function svB(){try{localStorage.setItem(BRK,JSON.stringify(br));}catch(e){}}
 
 function applyRemoteDB(data){
   if(!data) return;
-  // Only update if remote has more data than local (prevent empty override)
+  // Only guard against completely empty remote overwriting local data
   const remoteCount = (data.products||[]).length + (data.sales||[]).length + (data.expenses||[]).length;
   const localCount = (db.products||[]).length + (db.sales||[]).length + (db.expenses||[]).length;
-  if(remoteCount === 0 && localCount > 0) return; // don't overwrite with empty
+  if(remoteCount === 0 && localCount > 0) return;
   db.products = data.products||[];
   db.sales = data.sales||[];
   db.expenses = data.expenses||[];
   db.suppliers = data.suppliers||[];
+  // Save to localStorage so offline mode has latest data
+  try{ localStorage.setItem('neg_v6', JSON.stringify(db)); }catch(e){}
   showSyncBadge('🔄 Datos actualizados');
-  // Re-render current screen
+  // Re-render current screen AND dashboard metrics
   const cur2 = typeof cur !== 'undefined' ? cur : 'dashboard';
   try{
     if(cur2==='dashboard') rDash();
     else if(cur2==='pos'){ rCat(); updFAB(); }
-    else if(cur2==='inventario') rInv();
-    else if(cur2==='gastos') rGas();
-    else if(cur2==='proveedores') rProv();
-    else if(cur2==='reportes') rRep();
+    else if(cur2==='inventario'){ rInv(); }
+    else if(cur2==='gastos'){ rGas(); }
+    else if(cur2==='proveedores'){ rProv(); }
+    else if(cur2==='reportes'){ rRep(); }
     else rDash();
+    // Always update dashboard stats in background
+    if(cur2!=='dashboard') setTimeout(()=>{ try{rDash();}catch(e){} }, 100);
   }catch(e){ console.warn('render error after sync:', e); }
 }
 
@@ -904,9 +914,20 @@ async function initFirebase(){
   // Start realtime listener
   if(!_fbListening && window.fbListen){
     _fbListening = true;
-    let firstCall = true;
+    let _lastHash = '';
     window.fbListen((data)=>{
-      if(firstCall){ firstCall=false; return; } // skip first call (already loaded)
+      // Only update if data actually changed (compare by stringifying)
+      const hash = JSON.stringify({
+        pc: (data.products||[]).length,
+        sc: (data.sales||[]).length,
+        ec: (data.expenses||[]).length,
+        // Use last sale/product id as change detector
+        pid: (data.products||[]).map(p=>p.id).join(','),
+        sid: (data.sales||[]).map(s=>s.id).join(','),
+        eid: (data.expenses||[]).map(e=>e.id).join(','),
+      });
+      if(hash === _lastHash) return; // no change, skip
+      _lastHash = hash;
       applyRemoteDB(data);
     });
   }
@@ -1286,6 +1307,35 @@ function cCalc(){
     </tr>`;
   }
 }
+
+// Force sync function
+window.forceSyncNow = async function(){
+  document.getElementById('db-status').textContent = '⏳ Sincronizando...';
+  try{
+    const data = await window.fbLoad();
+    if(data){
+      applyRemoteDB(data);
+      document.getElementById('db-status').textContent = '✅ Sync OK - ' + new Date().toLocaleTimeString('es-MX');
+      document.getElementById('db-count').textContent = 'Productos: ' + (data.products||[]).length;
+    } else {
+      document.getElementById('db-status').textContent = '❌ Firebase vacío';
+    }
+  }catch(e){
+    document.getElementById('db-status').textContent = '❌ Error: ' + e.message;
+  }
+};
+
+// Update debug bar after init
+const _origInitFB = initFirebase;
+initFirebase = async function(){
+  await _origInitFB();
+  setTimeout(()=>{
+    const el = document.getElementById('db-status');
+    const ec = document.getElementById('db-count');
+    if(el) el.textContent = '✅ Conectado';
+    if(ec) ec.textContent = 'Productos: ' + (db.products||[]).length;
+  }, 3000);
+};
 
 initBrand();
 document.getElementById('TBD').textContent=new Date().toLocaleDateString('es-MX',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
